@@ -3,17 +3,12 @@
 import React, { useState, useRef, useEffect } from "react";
 import { DotLottieReact } from "@lottiefiles/dotlottie-react";
 
-const flagsList = ["argentina", "norway", "england", "france", "switzerland", "italy"] as const;
-type Country = typeof flagsList[number];
-
-const flagImages: Record<Country, string> = {
-  argentina: "/flag/Flag_of_Argentina.svg.webp",
-  norway: "/flag/Flag_of_Norway.svg.webp",
-  england: "/flag/Flag_of_England.svg.webp",
-  france: "/flag/Flag_of_France.svg.webp",
-  switzerland: "/flag/Flag_of_Switzerland.svg.webp",
-  italy: "/flag/Flag_of_Italy.svg.webp",
-};
+interface FlagItem {
+  id: string;
+  name: string;
+  url: string;
+  isCustom?: boolean;
+}
 
 export default function LottieShowcase() {
   const [isPlaying, setIsPlaying] = useState(false);
@@ -23,6 +18,19 @@ export default function LottieShowcase() {
   const [speed, setSpeed] = useState(0.45);
   const [loop, setLoop] = useState(true);
   const animationSrc = "/lottie-file/Andrey_Kicker_2.lottie";
+
+  // Flag List Queue State (Default + Custom uploaded)
+  const [flags, setFlags] = useState<FlagItem[]>([
+    { id: "argentina", name: "Argentina", url: "/flag/Flag_of_Argentina.svg.webp" },
+    { id: "norway", name: "Norway", url: "/flag/Flag_of_Norway.svg.webp" },
+    { id: "england", name: "England", url: "/flag/Flag_of_England.svg.webp" },
+    { id: "france", name: "France", url: "/flag/Flag_of_France.svg.webp" },
+    { id: "switzerland", name: "Switzerland", url: "/flag/Flag_of_Switzerland.svg.webp" },
+    { id: "italy", name: "Italy", url: "/flag/Flag_of_Italy.svg.webp" },
+  ]);
+
+  // Kicking Mode State: "auto" (looping) or "manual" (trigger-on-demand)
+  const [kickMode, setKickMode] = useState<"auto" | "manual">("auto");
 
   // Kicking Scene Configurations
   const [kickFrame, setKickFrame] = useState(7);
@@ -42,10 +50,32 @@ export default function LottieShowcase() {
   const lastFrameRef = useRef(0);
   const flagIndexRef = useRef(0);
   const kickFrameRef = useRef(7);
+  const kickModeRef = useRef("auto");
+  const flagsRef = useRef<FlagItem[]>(flags);
 
+  // Sync references to avoid closure stales in requestAnimationFrame
   useEffect(() => {
     kickFrameRef.current = kickFrame;
   }, [kickFrame]);
+
+  useEffect(() => {
+    kickModeRef.current = kickMode;
+    if (dotLottieRef.current) {
+      // In manual mode, we disable native looping so it stops at the end of the kick
+      dotLottieRef.current.setLoop(kickMode === "auto" ? loop : false);
+      if (kickMode === "manual") {
+        dotLottieRef.current.pause();
+        dotLottieRef.current.setFrame(0);
+        setCurrentFrame(0);
+        setCurrentFrameFloat(0);
+        lastFrameRef.current = 0;
+      }
+    }
+  }, [kickMode, loop]);
+
+  useEffect(() => {
+    flagsRef.current = flags;
+  }, [flags]);
 
   // Sync speed and loop on player instance
   useEffect(() => {
@@ -54,18 +84,24 @@ export default function LottieShowcase() {
     }
   }, [speed]);
 
-  useEffect(() => {
-    if (dotLottieRef.current) {
-      dotLottieRef.current.setLoop(loop);
-    }
-  }, [loop]);
-
   // Auto-clamp kickFrame if totalFrames changes
   useEffect(() => {
     if (totalFrames > 0 && kickFrame >= totalFrames) {
       setKickFrame(totalFrames - 1);
     }
   }, [totalFrames, kickFrame]);
+
+  // Listen to keyboard Spacebar key to trigger manual kick
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.code === "Space" && kickMode === "manual") {
+        e.preventDefault();
+        triggerManualKick();
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [kickMode]);
 
   // High-performance requestAnimationFrame loop to capture continuous playhead values
   useEffect(() => {
@@ -74,17 +110,36 @@ export default function LottieShowcase() {
     const tick = () => {
       if (dotLottieRef.current) {
         const frameFloat = dotLottieRef.current.currentFrame;
+        const total = dotLottieRef.current.totalFrames || 15;
+
         setCurrentFrameFloat(frameFloat);
         setCurrentFrame(Math.round(frameFloat));
 
         const prevFrame = lastFrameRef.current;
         lastFrameRef.current = frameFloat;
 
-        // Loop detection: trigger flag rotation when the playhead resets back to 0
-        if (frameFloat < prevFrame && (prevFrame - frameFloat) > 5) {
-          const nextIndex = (flagIndexRef.current + 1) % flagsList.length;
-          flagIndexRef.current = nextIndex;
-          setFlagIndex(nextIndex);
+        // Auto Cycle Loop Reset:
+        if (kickModeRef.current === "auto") {
+          if (frameFloat < prevFrame && (prevFrame - frameFloat) > 5) {
+            const nextIndex = (flagIndexRef.current + 1) % flagsRef.current.length;
+            flagIndexRef.current = nextIndex;
+            setFlagIndex(nextIndex);
+          }
+        } else {
+          // Manual Mode Completion Detection:
+          // Once the playhead hits the final frame, pause at 0 and load the next flag
+          if (prevFrame < total - 1 && frameFloat >= total - 0.5) {
+            dotLottieRef.current.pause();
+            dotLottieRef.current.setFrame(0);
+            setCurrentFrame(0);
+            setCurrentFrameFloat(0);
+            lastFrameRef.current = 0;
+            setIsPlaying(false);
+
+            const nextIndex = (flagIndexRef.current + 1) % flagsRef.current.length;
+            flagIndexRef.current = nextIndex;
+            setFlagIndex(nextIndex);
+          }
         }
       }
       animId = requestAnimationFrame(tick);
@@ -92,7 +147,7 @@ export default function LottieShowcase() {
 
     animId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(animId);
-  }, []);
+  }, [totalFrames]);
 
   const handleDotLottieRef = (dotLottie: any) => {
     if (!dotLottie) return;
@@ -132,9 +187,51 @@ export default function LottieShowcase() {
     lastFrameRef.current = targetFrame;
   };
 
+  // Trigger manual kick sequence
+  const triggerManualKick = () => {
+    if (!dotLottieRef.current) return;
+    dotLottieRef.current.setFrame(0);
+    setCurrentFrame(0);
+    setCurrentFrameFloat(0);
+    lastFrameRef.current = 0;
+    dotLottieRef.current.play();
+    setIsPlaying(true);
+  };
+
+  // Handle custom flag upload
+  const handleCustomFlagUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files;
+    if (!files) return;
+
+    const newFlags = Array.from(files).map((file) => {
+      const url = URL.createObjectURL(file);
+      return {
+        id: `${file.name}-${Date.now()}-${Math.random()}`,
+        name: file.name.split(".")[0],
+        url: url,
+        isCustom: true,
+      };
+    });
+
+    setFlags((prev) => [...prev, ...newFlags]);
+  };
+
+  // Handle removing a custom flag
+  const handleRemoveFlag = (id: string, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setFlags((prev) => {
+      const filtered = prev.filter((f) => f.id !== id);
+      if (flagIndex >= filtered.length) {
+        setFlagIndex(0);
+        flagIndexRef.current = 0;
+      }
+      return filtered;
+    });
+  };
+
   // Trajectory interpolation
   const getFlagTransform = (): React.CSSProperties => {
-    if (totalFrames === 0) return { display: "none" };
+    if (totalFrames === 0 || flags.length === 0) return { display: "none" };
 
     const isApproach = currentFrameFloat < kickFrame;
 
@@ -205,21 +302,21 @@ export default function LottieShowcase() {
           key={animationSrc}
           src={animationSrc}
           loop={loop}
-          autoplay
+          autoplay={kickMode === "auto"}
           speed={speed}
           dotLottieRefCallback={handleDotLottieRef}
           className="w-full h-full object-contain pointer-events-none"
         />
 
         {/* Dynamic Fullscreen Flag Overlay */}
-        {totalFrames > 0 && (
+        {totalFrames > 0 && flags.length > 0 && (
           <div
             className="absolute pointer-events-none z-10"
             style={getFlagTransform()}
           >
             <img
-              src={flagImages[flagsList[flagIndex]]}
-              alt={`${flagsList[flagIndex]} flag`}
+              src={flags[flagIndex].url}
+              alt={`${flags[flagIndex].name} flag`}
               className="w-full h-auto rounded-lg border border-white/10 shadow-2xl shadow-black/80 object-cover"
             />
           </div>
@@ -233,7 +330,7 @@ export default function LottieShowcase() {
               style={{ left: `${contactX}%`, top: `${contactY}%` }}
             />
             <div
-              className="absolute w-10 h-10 bg-red-600 rounded-full blur-xs pointer-events-none -translate-x-1/2 -translate-y-1/2 z-20 scale-125 animate-pulse"
+              className="absolute w-10 h-10 bg-red-650 rounded-full blur-xs pointer-events-none -translate-x-1/2 -translate-y-1/2 z-20 scale-125 animate-pulse"
               style={{ left: `${contactX}%`, top: `${contactY}%` }}
             />
           </>
@@ -250,9 +347,24 @@ export default function LottieShowcase() {
         )}
       </div>
 
+      {/* Big Interactive Kick Trigger Button (Manual Mode) */}
+      {kickMode === "manual" && (
+        <div className="absolute bottom-12 left-1/2 -translate-x-1/2 z-40 flex flex-col items-center gap-2">
+          <button
+            onClick={triggerManualKick}
+            className="px-10 py-5 bg-gradient-to-r from-red-600 to-violet-600 hover:from-red-500 hover:to-violet-500 text-white text-xl font-black tracking-widest rounded-full shadow-2xl hover:shadow-violet-600/35 transition-all duration-300 scale-100 hover:scale-105 active:scale-95 cursor-pointer uppercase border border-white/20 select-none"
+          >
+            KICK!
+          </button>
+          <span className="text-[10px] text-zinc-500 font-bold uppercase tracking-widest bg-zinc-100/90 px-3 py-1 rounded-full border border-zinc-200 shadow-sm">
+            Press Spacebar
+          </span>
+        </div>
+      )}
+
       {/* Floating Settings Panel */}
       {isSettingsOpen && (
-        <div className="fixed top-20 right-6 w-80 p-5 bg-zinc-900/90 backdrop-blur-md rounded-2xl border border-zinc-800 shadow-2xl z-50 flex flex-col gap-4 text-zinc-200 animate-[fadeIn_0.2s_ease-out]">
+        <div className="fixed top-20 right-6 w-80 p-5 bg-zinc-900/90 backdrop-blur-md rounded-2xl border border-zinc-800 shadow-2xl z-50 flex flex-col gap-4 text-zinc-200 animate-[fadeIn_0.2s_ease-out] max-h-[80vh] overflow-y-auto scrollbar-thin">
           <div className="flex justify-between items-center pb-2 border-b border-zinc-800">
             <h2 className="text-sm font-bold tracking-wider uppercase text-violet-400">
               Kicker Controls
@@ -265,10 +377,37 @@ export default function LottieShowcase() {
             </button>
           </div>
 
+          {/* Kicking Mode Selector */}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs text-zinc-400 font-semibold">Kicking Mode</span>
+            <div className="grid grid-cols-2 bg-zinc-950 p-1 rounded-lg border border-zinc-800">
+              <button
+                onClick={() => setKickMode("auto")}
+                className={`py-1 text-xs font-bold rounded transition-all ${
+                  kickMode === "auto"
+                    ? "bg-violet-600 text-white shadow"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Auto Loop
+              </button>
+              <button
+                onClick={() => setKickMode("manual")}
+                className={`py-1 text-xs font-bold rounded transition-all ${
+                  kickMode === "manual"
+                    ? "bg-violet-600 text-white shadow"
+                    : "text-zinc-400 hover:text-zinc-200"
+                }`}
+              >
+                Trigger Kick
+              </button>
+            </div>
+          </div>
+
           {/* Timeline Scrubber */}
           <div className="flex flex-col gap-1.5">
             <div className="flex justify-between text-xs font-mono">
-              <span className="text-zinc-400">Scrubber</span>
+              <span className="text-zinc-400">Timeline</span>
               <span>Frame {currentFrame}/{totalFrames}</span>
             </div>
             <input
@@ -375,6 +514,74 @@ export default function LottieShowcase() {
               onChange={(e) => setKickArcPower(parseInt(e.target.value))}
               className="w-full h-1 bg-zinc-950 rounded-lg appearance-none cursor-pointer accent-violet-500 border border-zinc-800"
             />
+          </div>
+
+          {/* Flag Sequence Queue */}
+          <div className="flex flex-col gap-2.5 pt-2 border-t border-zinc-850">
+            <div className="flex justify-between items-center">
+              <span className="text-xs text-zinc-400 font-semibold">Flag Queue</span>
+              <span className="text-[10px] text-zinc-500 font-mono">Active: #{flagIndex + 1}</span>
+            </div>
+
+            {/* Custom Flag Upload Trigger */}
+            <label className="flex items-center justify-center border border-dashed border-zinc-700 bg-zinc-950/50 hover:bg-zinc-900 hover:border-violet-500 rounded-lg p-2.5 cursor-pointer text-[11px] text-zinc-400 gap-1.5 transition-all">
+              <svg className="w-4 h-4 text-violet-400" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+              </svg>
+              Upload Custom Flags
+              <input
+                type="file"
+                multiple
+                accept="image/*"
+                onChange={handleCustomFlagUpload}
+                className="hidden"
+              />
+            </label>
+
+            {/* Flags Grid List */}
+            {flags.length > 0 ? (
+              <div className="grid grid-cols-4 gap-2 max-h-[140px] overflow-y-auto pr-1">
+                {flags.map((item, idx) => (
+                  <div
+                    key={item.id}
+                    onClick={() => {
+                      setFlagIndex(idx);
+                      flagIndexRef.current = idx;
+                    }}
+                    className={`flex flex-col items-center justify-center p-1.5 rounded-lg border cursor-pointer transition-all duration-300 relative group/item ${
+                      flagIndex === idx
+                        ? "bg-violet-600/10 border-violet-500 shadow-md shadow-violet-500/10 scale-105"
+                        : "bg-zinc-950/40 border-zinc-850 hover:border-zinc-750"
+                    }`}
+                  >
+                    {/* Delete button for custom flags */}
+                    {item.isCustom && (
+                      <button
+                        onClick={(e) => handleRemoveFlag(item.id, e)}
+                        className="absolute -top-1 -right-1 w-4 h-4 bg-red-650 hover:bg-red-500 text-white rounded-full flex items-center justify-center text-[9px] font-bold z-30 transition-all shadow-md cursor-pointer opacity-0 group-hover/item:opacity-100"
+                        title="Remove Flag"
+                      >
+                        &times;
+                      </button>
+                    )}
+                    <div className="w-10 h-7 flex items-center justify-center overflow-hidden scale-75">
+                      <img
+                        src={item.url}
+                        alt={item.name}
+                        className="w-full h-auto rounded-sm object-cover"
+                      />
+                    </div>
+                    <span className="text-[9px] uppercase font-bold text-zinc-500 mt-1 truncate w-full text-center">
+                      {item.name.substring(0, 5)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-[10px] text-zinc-500 italic text-center py-2">
+                Queue is empty. Upload some flags!
+              </p>
+            )}
           </div>
 
           {/* Auxiliary Options */}
